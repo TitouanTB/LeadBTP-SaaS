@@ -1,13 +1,334 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
-  provider = "prisma-client"
-  output   = "../lib/generated/prisma"
+  provider   = "prisma-client-js"
+  engineType = "binary"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserRole {
+  super_admin
+  admin_ops
+  client_owner
+  client_member
+}
+
+enum ClientStatus {
+  draft
+  active
+  paused
+}
+
+enum OnboardingStatus {
+  pending
+  in_progress
+  ready
+  completed
+}
+
+enum SiteStatus {
+  draft
+  preview
+  live
+}
+
+enum LeadSource {
+  website_form
+  sms
+  manual
+  referral
+}
+
+enum LeadStatus {
+  new
+  contacted
+  qualified
+  archived
+}
+
+enum PipelineStage {
+  new
+  quote_sent
+  waiting
+  won
+  lost
+}
+
+enum ConversationChannel {
+  sms
+  form
+}
+
+enum ConversationStatus {
+  open
+  closed
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+  system
+}
+
+enum MessageStatus {
+  pending
+  sent
+  delivered
+  failed
+  received
+}
+
+enum AutomationType {
+  missed_call_sms
+  quote_followup
+}
+
+enum AutomationRunStatus {
+  scheduled
+  sent
+  skipped
+  failed
+}
+
+model User {
+  id         String       @id @default(cuid())
+  authUserId String?      @unique @map("auth_user_id")
+  email      String       @unique
+  fullName   String?      @map("full_name")
+  role       UserRole
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  clientMemberships ClientUser[]
+  sentMessages      Message[]
+
+  @@map("users")
+}
+
+model Client {
+  id                 String            @id @default(cuid())
+  name               String
+  slug               String            @unique
+  trade              String?
+  serviceArea        String?           @map("service_area")
+  phone              String?
+  email              String?
+  averageLeadValue   Decimal?          @db.Decimal(10, 2) @map("average_lead_value")
+  averageJobValue    Decimal?          @db.Decimal(10, 2) @map("average_job_value")
+  status             ClientStatus      @default(draft)
+  onboardingStatus   OnboardingStatus  @default(pending) @map("onboarding_status")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  memberships        ClientUser[]
+  intakes            Intake[]
+  sites              Site[]
+  contacts           Contact[]
+  leads              Lead[]
+  conversations      Conversation[]
+  messages           Message[]
+  automations        Automation[]
+  automationLogs     AutomationLog[]
+
+  @@index([status])
+  @@map("clients")
+}
+
+model ClientUser {
+  id             String   @id @default(cuid())
+  clientId       String   @map("client_id")
+  userId         String   @map("user_id")
+  membershipRole String   @default("member") @map("membership_role")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, userId])
+  @@index([userId])
+  @@map("client_users")
+}
+
+model Intake {
+  id               String    @id @default(cuid())
+  clientId         String    @map("client_id")
+  status           String    @default("draft")
+  completionScore  Int       @default(0) @map("completion_score")
+  businessSummary  String?   @db.Text @map("business_summary")
+  servicesJson     Json?     @map("services_json")
+  areasJson        Json?     @map("areas_json")
+  proofJson        Json?     @map("proof_json")
+  brandingJson     Json?     @map("branding_json")
+  offersJson       Json?     @map("offers_json")
+  assetsJson       Json?     @map("assets_json")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, status])
+  @@map("intakes")
+}
+
+model Site {
+  id                String      @id @default(cuid())
+  clientId          String      @map("client_id")
+  siteName          String      @map("site_name")
+  subdomain         String?     @unique
+  customDomain      String?     @unique @map("custom_domain")
+  status            SiteStatus  @default(draft)
+  themeSettingsJson Json?       @map("theme_settings_json")
+  seoSettingsJson   Json?       @map("seo_settings_json")
+  deploymentUrl     String?     @map("deployment_url")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  leads  Lead[]
+
+  @@index([clientId, status])
+  @@map("sites")
+}
+
+model Contact {
+  id          String         @id @default(cuid())
+  clientId    String         @map("client_id")
+  fullName    String?        @map("full_name")
+  phone       String?
+  email       String?
+  sourceFirst LeadSource?    @map("source_first")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  leads         Lead[]
+  conversations Conversation[]
+  messages      Message[]
+
+  @@index([clientId, createdAt])
+  @@index([clientId, phone])
+  @@index([clientId, email])
+  @@map("contacts")
+}
+
+model Lead {
+  id               String          @id @default(cuid())
+  clientId         String          @map("client_id")
+  siteId           String?         @map("site_id")
+  contactId        String          @map("contact_id")
+  source           LeadSource
+  status           LeadStatus      @default(new)
+  pipelineStage    PipelineStage   @default(new) @map("pipeline_stage")
+  serviceRequested String?         @map("service_requested")
+  message          String?         @db.Text
+  postcode         String?
+  estimatedValue   Decimal?        @db.Decimal(10, 2) @map("estimated_value")
+  quotedAmount     Decimal?        @db.Decimal(10, 2) @map("quoted_amount")
+  wonAmount        Decimal?        @db.Decimal(10, 2) @map("won_amount")
+  quoteSentAt      DateTime?       @map("quote_sent_at")
+  wonAt            DateTime?       @map("won_at")
+  lostAt           DateTime?       @map("lost_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  client            Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  site              Site?            @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  contact           Contact          @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversations     Conversation[]
+  automationLogs    AutomationLog[]
+
+  @@index([clientId, createdAt])
+  @@index([clientId, pipelineStage])
+  @@index([contactId])
+  @@map("leads")
+}
+
+model Conversation {
+  id            String               @id @default(cuid())
+  clientId      String               @map("client_id")
+  contactId     String               @map("contact_id")
+  leadId        String?              @map("lead_id")
+  channel       ConversationChannel
+  status        ConversationStatus   @default(open)
+  lastMessageAt DateTime?            @map("last_message_at")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  client         Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contact        Contact         @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  lead           Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  messages       Message[]
+  automationLogs AutomationLog[]
+
+  @@index([clientId, status, lastMessageAt])
+  @@index([contactId])
+  @@map("conversations")
+}
+
+model Message {
+  id                String           @id @default(cuid())
+  conversationId    String           @map("conversation_id")
+  clientId          String           @map("client_id")
+  contactId         String           @map("contact_id")
+  channel           ConversationChannel
+  direction         MessageDirection
+  providerMessageId String?          @map("provider_message_id")
+  body              String           @db.Text
+  status            MessageStatus    @default(pending)
+  sentByUserId      String?          @map("sent_by_user_id")
+  automationLogId   String?          @unique @map("automation_log_id")
+  createdAt         DateTime         @default(now()) @map("created_at")
+
+  conversation  Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contact       Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  sentByUser    User?         @relation(fields: [sentByUserId], references: [id], onDelete: SetNull)
+  automationLog AutomationLog? @relation(fields: [automationLogId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt])
+  @@index([clientId, createdAt])
+  @@map("messages")
+}
+
+model Automation {
+  id           String          @id @default(cuid())
+  clientId     String          @map("client_id")
+  type         AutomationType
+  enabled      Boolean         @default(false)
+  settingsJson Json?           @map("settings_json")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  logs   AutomationLog[]
+
+  @@unique([clientId, type])
+  @@index([clientId, enabled])
+  @@map("automations")
+}
+
+model AutomationLog {
+  id             String               @id @default(cuid())
+  automationId   String               @map("automation_id")
+  clientId       String               @map("client_id")
+  leadId         String?              @map("lead_id")
+  conversationId String?              @map("conversation_id")
+  status         AutomationRunStatus
+  reason         String?
+  scheduledFor   DateTime?            @map("scheduled_for")
+  executedAt     DateTime?            @map("executed_at")
+  payloadJson    Json?                @map("payload_json")
+  dedupeKey      String?              @unique @map("dedupe_key")
+  createdAt      DateTime             @default(now()) @map("created_at")
+
+  automation   Automation    @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  client       Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  lead         Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message      Message?
+
+  @@index([clientId, status, createdAt])
+  @@index([automationId, scheduledFor])
+  @@map("automation_logs")
 }
