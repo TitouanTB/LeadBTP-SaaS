@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { signInAsPersonaAction } from "@/app/actions";
 import { getDemoPersonas, readDemoSession } from "@/lib/server/demo-auth";
+import { isDbAvailable } from "@/lib/server/safe-db";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,12 @@ export default async function LoginPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [session, personas, params] = await Promise.all([readDemoSession(), getDemoPersonas(), searchParams]);
+  const [session, personas, params, dbAvailable] = await Promise.all([
+    readDemoSession(),
+    getDemoPersonas(),
+    searchParams,
+    isDbAvailable(),
+  ]);
   const nextPath = typeof params?.next === "string" && params.next.startsWith("/") ? params.next : "/";
 
   if (session.isAuthenticated) {
@@ -34,6 +40,15 @@ export default async function LoginPage({
             </p>
           </div>
         </article>
+
+        {!dbAvailable ? (
+          <div className="alert-card warning-soft" style={{ marginBottom: 16 }}>
+            <div className="eyebrow">Preview dégradée</div>
+            <p style={{ marginBottom: 0 }}>
+              La base preview semble indisponible. L’accès admin reste ouvert pour éviter un écran cassé, mais les personas client et les données live peuvent être absents temporairement.
+            </p>
+          </div>
+        ) : null}
 
         <section className="auth-grid">
           {personas.map((persona) => (

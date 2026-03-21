@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ingestLeadFromForm } from "@/lib/server/services/business";
+import { isRuntimeInfrastructureError } from "@/lib/server/safe-db";
 
 function asOptionalString(value: unknown) {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -8,6 +9,13 @@ function asOptionalString(value: unknown) {
 function asOptionalNumber(value: unknown) {
   if (typeof value !== "number") return null;
   return Number.isFinite(value) ? value : null;
+}
+
+function isLeadPayloadError(error: unknown) {
+  return error instanceof Error && (
+    error.message === "Lead ingestion requires at least a phone or an email." ||
+    error.message === "clientId is required"
+  );
 }
 
 export async function POST(request: Request) {
@@ -42,7 +50,17 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Lead ingestion failed";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isLeadPayloadError(error)) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
+
+    const errorMessage = isRuntimeInfrastructureError(error)
+      ? "Runtime data access failure"
+      : "Lead ingestion failed";
+
+    return NextResponse.json(
+      { error: errorMessage },
+      { status: 500 },
+    );
   }
 }

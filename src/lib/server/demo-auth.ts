@@ -41,19 +41,25 @@ export async function readDemoSession(): Promise<DemoSession> {
 }
 
 export async function resolveScopedClientId(clientSlug?: string | null) {
-  const [session, clients] = await Promise.all([readDemoSession(), listClients()]);
+  const session = await readDemoSession();
 
-  if (clientSlug) {
-    const bySlug = clients.find((client) => client.slug === clientSlug);
-    if (bySlug) return bySlug.id;
-  }
+  try {
+    const clients = await listClients();
 
-  if (session.clientId && clients.some((client) => client.id === session.clientId)) {
-    return session.clientId;
-  }
+    if (clientSlug) {
+      const bySlug = clients.find((client) => client.slug === clientSlug);
+      if (bySlug) return bySlug.id;
+    }
 
-  if (clients.length === 1) {
-    return clients[0].id;
+    if (session.clientId && clients.some((client) => client.id === session.clientId)) {
+      return session.clientId;
+    }
+
+    if (clients.length === 1) {
+      return clients[0].id;
+    }
+  } catch {
+    return session.clientId ?? null;
   }
 
   return null;
@@ -74,24 +80,36 @@ export async function requireDemoSession(allowedRoles: UserRole[], nextPath: str
 }
 
 export async function getDemoPersonas() {
-  const clients = await listClients();
+  try {
+    const clients = await listClients();
 
-  return [
-    {
-      key: "admin_ops",
-      label: "Admin ops démo",
-      description: "Accès studio admin, clients, preview et contrôle global.",
-      role: UserRole.admin_ops,
-      clientId: null,
-    },
-    ...clients.map((client) => ({
-      key: `client_owner_${client.id}`,
-      label: `${client.name} · artisan`,
-      description: `Accès artisan scoped explicitement à ${client.name}.`,
-      role: UserRole.client_owner,
-      clientId: client.id,
-    })),
-  ] as const;
+    return [
+      {
+        key: "admin_ops",
+        label: "Admin ops démo",
+        description: "Accès studio admin, clients, preview et contrôle global.",
+        role: UserRole.admin_ops,
+        clientId: null,
+      },
+      ...clients.map((client) => ({
+        key: `client_owner_${client.id}`,
+        label: `${client.name} · artisan`,
+        description: `Accès artisan scoped explicitement à ${client.name}.`,
+        role: UserRole.client_owner,
+        clientId: client.id,
+      })),
+    ] as const;
+  } catch {
+    return [
+      {
+        key: "admin_ops",
+        label: "Admin ops démo",
+        description: "Accès studio admin en mode dégradé si la base preview est indisponible.",
+        role: UserRole.admin_ops,
+        clientId: null,
+      },
+    ] as const;
+  }
 }
 
 export { SESSION_COOKIE };

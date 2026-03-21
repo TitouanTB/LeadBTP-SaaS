@@ -2,6 +2,7 @@ import { sendConversationMessageAction, triggerMissedCallSmsDemoAction } from '@
 import { ClientScopeLinks, DataStateNotice, EmptyState, StatusPill } from '@/components/ui';
 import { resolveScopedClientId } from '@/lib/server/demo-auth';
 import { getClientOperationalSnapshot, listClients, listConversationsByClient } from '@/lib/server';
+import { isRuntimeInfrastructureError } from '@/lib/server/safe-db';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,11 +25,30 @@ export default async function ArtisanInboxPage({
 }) {
   const params = await searchParams;
   const clientSlug = typeof params?.client === 'string' ? params.client : null;
-  const clients = await listClients();
-  const scopedClientId = await resolveScopedClientId(clientSlug);
-  const selectedClient = scopedClientId ? clients.find((client) => client.id === scopedClientId) ?? null : null;
-  const conversations = selectedClient ? await listConversationsByClient(selectedClient.id) : [];
-  const snapshot = selectedClient ? await getClientOperationalSnapshot(selectedClient.id) : null;
+
+  let clients: Awaited<ReturnType<typeof listClients>> = [];
+  let scopedClientId: string | null = null;
+  let selectedClient: Awaited<ReturnType<typeof listClients>>[number] | null = null;
+  let conversations: Awaited<ReturnType<typeof listConversationsByClient>> = [];
+  let snapshot: Awaited<ReturnType<typeof getClientOperationalSnapshot>> | null = null;
+  let runtimeFailure: string | null = null;
+
+  try {
+    clients = await listClients();
+    scopedClientId = await resolveScopedClientId(clientSlug);
+    selectedClient = scopedClientId ? clients.find((client) => client.id === scopedClientId) ?? null : null;
+
+    if (selectedClient) {
+      [conversations, snapshot] = await Promise.all([
+        listConversationsByClient(selectedClient.id),
+        getClientOperationalSnapshot(selectedClient.id),
+      ]);
+    }
+  } catch (error) {
+    runtimeFailure = isRuntimeInfrastructureError(error)
+      ? 'La base preview est indisponible ou incomplète. L’inbox reste accessible en mode dégradé au lieu de planter en 500.'
+      : 'Impossible de charger l’inbox pour le moment. Vérifie la configuration preview et réessaie.';
+  }
 
   return (
     <>
@@ -47,7 +67,13 @@ export default async function ArtisanInboxPage({
         </div>
       </header>
 
-      {selectedClient ? (
+      {runtimeFailure ? (
+        <DataStateNotice
+          title="Inbox disponible en mode dégradé"
+          description={runtimeFailure}
+          tone="warning"
+        />
+      ) : selectedClient ? (
         <DataStateNotice
           title={`Inbox live pour ${selectedClient.name}`}
           description="Les conversations, messages et logs viennent du dataset réel. Le déclencheur appel manqué ci-dessous crée un vrai lead, une vraie conversation SMS et un log d’automation visible."
@@ -61,7 +87,7 @@ export default async function ArtisanInboxPage({
         />
       )}
 
-      {selectedClient ? (
+      {selectedClient && !runtimeFailure ? (
         <section className="section">
           <div className="content-grid">
             <article className="list-card">
@@ -122,7 +148,7 @@ export default async function ArtisanInboxPage({
       ) : null}
 
       <section className="section">
-        {selectedClient && conversations.length > 0 ? (
+        {selectedClient && !runtimeFailure && conversations.length > 0 ? (
           <div className="list" style={{ gap: 16 }}>
             {conversations.map((conversation) => (
               <article key={conversation.id} className="list-card">
@@ -166,6 +192,12 @@ export default async function ArtisanInboxPage({
               </article>
             ))}
           </div>
+        ) : runtimeFailure ? (
+          <EmptyState
+            eyebrow="Mode dégradé"
+            title="Le fil n’a pas pu être chargé sans casser la preview"
+            description="La page reste navigable même si la DB preview manque, est vide ou répond mal."
+          />
         ) : (
           <EmptyState
             eyebrow="Inbox vide"
